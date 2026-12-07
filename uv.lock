@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13, <4.0"
 
 [[package]]
@@ -139,7 +139,7 @@ requires-dist = [
     { name = "wcpan-drive-cli", specifier = ">=5.0.0,<6.0.0" },
     { name = "wcpan-drive-sqlite", specifier = ">=4.0.0,<5.0.0" },
     { name = "wcpan-drive-synology", specifier = ">=4.0.0,<5.0.0" },
-    { name = "wcpan-jav", specifier = ">=0.3.0,<0.4.0" },
+    { name = "wcpan-jav", specifier = ">=0.3.1,<0.4.0" },
     { name = "wcpan-logging", specifier = ">=2.1.0,<3.0.0" },
 ]
 
@@ -407,15 +407,15 @@ wheels = [
 
 [[package]]
 name = "wcpan-jav"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "beautifulsoup4" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/2b/b2374116ca145b85105ee2de814a0d4308d58be2da221e0e49988604bbcf/wcpan_jav-0.3.0.tar.gz", hash = "sha256:59e59d71b428c89557b81fd9b6668d1c5ee61a8c4df2f2f454cfc8b3f20c310f", size = 28231, upload-time = "2026-06-14T18:07:29.47Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/46/f748f03bf3a79311163d7b3d23b0fb553538e749bdda2edfe41e87b508d4/wcpan_jav-0.3.1.tar.gz", hash = "sha256:e349a3d90d28f8bd082a4947d1a458fccba676005a7dc6601339753f1d1da43c", size = 28431, upload-time = "2026-12-07T07:36:34.447Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d4/a2/90e2b7cc9ee8ba4350962f8e4ce5a8ebe1c2cbaf7865668c8b5fd50eaf00/wcpan_jav-0.3.0-py3-none-any.whl", hash = "sha256:5692a7d96934caca7c6f1c2b6ac93516e7c2491f6caed4fced990155e400fc90", size = 16734, upload-time = "2026-06-14T18:07:28.317Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/2e/9010595a6462ddbe6c87d84b4449637779bceed08d52a31ae4cfc6d7d2e0/wcpan_jav-0.3.1-py3-none-any.whl", hash = "sha256:18ef52a189fadaab8f99d933386f262d0b8993debdbd542b20ed16582f5d9941", size = 16921, upload-time = "2026-12-07T07:36:33.312Z" },
 ]
 
 [[package]]
