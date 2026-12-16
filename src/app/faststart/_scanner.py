@@ -6,18 +6,26 @@ import magic
 import yaml
 from pymediainfo import MediaInfo, Track
 
-from ._types import AudioStream, MediaContainer, MediaDescriptor, SubtitleStream
+from ._operations import analyze
+from ._types import AudioStream, MediaDescriptor, MediaSource, SubtitleStream
 
 
 async def scan(root_path: Path) -> None:
     files: list[MediaDescriptor] = []
     for file_path in _walk(root_path):
-        meta = _transform(file_path)
+        source = _transform(file_path)
+        analysis = analyze(source)
         files.append(
             {
                 "path": str(file_path),
-                "drop_title": meta["title"] is not None,
-                "meta": meta,
+                "source": source,
+                "analysis": analysis,
+                "actions": {
+                    "compress_video": analysis["compression_priority"] == "high",
+                    "drop_title": source["title"] is not None,
+                    "keep_audio": [stream["index"] for stream in source["audio"]],
+                    "keep_subtitles": [],
+                },
             }
         )
 
@@ -28,6 +36,7 @@ async def scan(root_path: Path) -> None:
         encoding="utf-8",
         allow_unicode=True,
         default_flow_style=False,
+        sort_keys=False,
     )
 
 
@@ -58,7 +67,26 @@ def _get_tags(track: Track) -> dict[str, object] | None:
     return {"language": language}
 
 
-def _transform(file_path: Path) -> MediaContainer:
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, (str, int, float)):
+        try:
+            number = int(value)
+        except (ValueError, OverflowError):
+            return None
+        if number > 0:
+            return number
+    return None
+
+
+def _frame_rate(track: Track) -> float | None:
+    try:
+        rate = float(track.frame_rate)
+    except (TypeError, ValueError):
+        return None
+    return rate if 0 < rate < float("inf") else None
+
+
+def _transform(file_path: Path) -> MediaSource:
     media_info = MediaInfo.parse(
         file_path,
         mediainfo_options={"File_TestContinuousFileNames": "0"},
@@ -66,35 +94,36 @@ def _transform(file_path: Path) -> MediaContainer:
     )
 
     general = media_info.general_tracks[0]
-    is_mp4 = general.format == "MPEG-4"
-    is_faststart = general.isstreamable == "Yes"
-    title = getattr(general, "title", None)
+    video = media_info.video_tracks[0] if media_info.video_tracks else None
+    video_duration = _positive_int(video.duration) if video else None
+    duration = _positive_int(general.duration) or video_duration
+    bitrate = _positive_int(video.bit_rate) if video else None
+    if video and bitrate is None and video_duration:
+        stream_size = _positive_int(video.stream_size)
+        if stream_size:
+            bitrate = round(stream_size * 8000 / video_duration)
 
-    video_codec = media_info.video_tracks[0].format if media_info.video_tracks else ""
-
-    audios: list[AudioStream] = [
-        {
-            "index": i,
-            "is_aac": t.format == "AAC",
-            "enabled": True,
-            "tags": _get_tags(t),
-        }
+    audio: list[AudioStream] = [
+        {"index": i, "codec": t.format, "tags": _get_tags(t)}
         for i, t in enumerate(media_info.audio_tracks)
     ]
     subtitles: list[SubtitleStream] = [
-        {
-            "index": i,
-            "enabled": False,
-            "tags": _get_tags(t),
-        }
-        for i, t in enumerate(media_info.text_tracks)
+        {"index": i, "tags": _get_tags(t)} for i, t in enumerate(media_info.text_tracks)
     ]
 
     return {
-        "video_codec": video_codec,
-        "is_mp4": is_mp4,
-        "is_faststart": is_faststart,
-        "title": title,
-        "audios": audios,
+        "container": general.format,
+        "streamable": general.isstreamable == "Yes",
+        "title": getattr(general, "title", None),
+        "duration_seconds": duration / 1000 if duration else None,
+        "size_bytes": file_path.stat().st_size,
+        "video": {
+            "codec": video.format if video else "",
+            "width": _positive_int(video.width) if video else None,
+            "height": _positive_int(video.height) if video else None,
+            "fps": _frame_rate(video) if video else None,
+            "bitrate_bps": bitrate,
+        },
+        "audio": audio,
         "subtitles": subtitles,
     }

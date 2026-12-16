@@ -5,11 +5,13 @@ from pathlib import Path
 import yaml
 
 from ._operations import VIDEO_CODEC_SET, get_operation_paths, needs_processing
-from ._types import AudioStream, MediaDescriptor, SubtitleStream
+from ._types import AudioStream, MediaDescriptor
 
 
 H264_PRESET = "veryslow"
 H264_CRF = "18"
+HEVC_PRESET = "medium"
+HEVC_CRF = "21"
 MP4_FLAGS = "+faststart"
 
 TRANSCODE_FUNCTION_TEMPLATE = """\
@@ -73,54 +75,51 @@ async def script() -> None:
             str(paths.temporary),
             str(paths.backup),
             str(paths.final),
-            *_build_ffmpeg_options(file_data["meta"], file_data["drop_title"]),
+            *_build_ffmpeg_options(file_data),
         ]
         print(shlex.join(cmd))
 
 
-def _build_ffmpeg_options(meta: dict, drop_title: bool) -> list[str]:
-    video_codec = meta["video_codec"]
-    audios: list[AudioStream] = meta["audios"]
-    subtitles: list[SubtitleStream] = meta["subtitles"]
-
-    video_cmd = _get_video_cmd(video_codec)
-    audio_cmd = _get_audio_cmd(audios)
-    subtitle_cmd = _get_subtitle_cmd(subtitles)
-    title_cmd = _get_title_cmd(drop_title)
+def _build_ffmpeg_options(file_data: MediaDescriptor) -> list[str]:
+    source = file_data["source"]
+    actions = file_data["actions"]
+    video_cmd = _get_video_cmd(source["video"]["codec"], actions["compress_video"])
+    audio_cmd = _get_audio_cmd(source["audio"], actions["keep_audio"])
+    subtitle_cmd = [
+        option
+        for stream in source["subtitles"]
+        if stream["index"] in actions["keep_subtitles"]
+        for option in ("-map", f"0:s:{stream['index']}")
+    ]
+    title_cmd = _get_title_cmd(actions["drop_title"])
 
     return video_cmd + audio_cmd + subtitle_cmd + title_cmd
 
 
-def _get_video_cmd(video_codec: str) -> list[str]:
+def _get_video_cmd(video_codec: str, compress_video: bool) -> list[str]:
     mapping = ["-map", "0:v:0"]
+    if compress_video:
+        return mapping + [
+            "-c:v",
+            "libx265",
+            "-crf",
+            HEVC_CRF,
+            "-preset",
+            HEVC_PRESET,
+            "-tag:v",
+            "hvc1",
+        ]
     if video_codec in VIDEO_CODEC_SET:
         return mapping + ["-c:v", "copy"]
-    else:
-        return mapping + ["-c:v", "libx264", "-crf", H264_CRF, "-preset", H264_PRESET]
+    return mapping + ["-c:v", "libx264", "-crf", H264_CRF, "-preset", H264_PRESET]
 
 
-def _get_audio_cmd(audios: list[AudioStream]) -> list[str]:
+def _get_audio_cmd(audios: list[AudioStream], keep_audio: list[int]) -> list[str]:
     rv: list[str] = []
-    for audio in audios:
-        if not audio["enabled"]:
-            continue
-        index = audio["index"]
-        is_aac = audio["is_aac"]
-        mapping = ["-map", f"0:a:{index}"]
-        if is_aac:
-            rv += mapping + ["-c:a", "copy"]
-        else:
-            rv += mapping
-    return rv
-
-
-def _get_subtitle_cmd(subtitles: list[SubtitleStream]) -> list[str]:
-    rv: list[str] = []
-    for subtitle in subtitles:
-        if not subtitle["enabled"]:
-            continue
-        index = subtitle["index"]
-        rv += ["-map", f"0:s:{index}"]
+    selected = [stream for stream in audios if stream["index"] in keep_audio]
+    for output_index, audio in enumerate(selected):
+        codec = "copy" if audio["codec"] == "AAC" else "aac"
+        rv += ["-map", f"0:a:{audio['index']}", f"-c:a:{output_index}", codec]
     return rv
 
 

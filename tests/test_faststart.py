@@ -19,14 +19,31 @@ from app.faststart._scripter import script
 def _file(path: str, *, compliant: bool = False) -> dict:
     return {
         "path": path,
-        "drop_title": False,
-        "meta": {
-            "video_codec": "AVC" if compliant else "VP9",
-            "is_mp4": compliant,
-            "is_faststart": compliant,
+        "source": {
+            "container": "MPEG-4" if compliant else "Matroska",
+            "streamable": compliant,
             "title": None,
-            "audios": [],
+            "duration_seconds": None,
+            "size_bytes": 0,
+            "video": {
+                "codec": "AVC" if compliant else "VP9",
+                "width": 1920,
+                "height": 1080,
+                "fps": 29.97,
+                "bitrate_bps": None,
+            },
+            "audio": [],
             "subtitles": [],
+        },
+        "analysis": {
+            "compression_priority": "none",
+            "estimated_encode_minutes": None,
+        },
+        "actions": {
+            "compress_video": False,
+            "drop_title": False,
+            "keep_audio": [],
+            "keep_subtitles": [],
         },
     }
 
@@ -113,6 +130,29 @@ class TestScript(unittest.TestCase):
         output = _run_script(_manifest(_file("/media/movie.mp4", compliant=True)))
 
         self.assertEqual(output, "set -e\n")
+
+    def test_compression_requires_action_even_for_high_priority(self):
+        file = _file("/media/movie.mp4", compliant=True)
+        file["analysis"]["compression_priority"] = "high"
+        self.assertEqual(_run_script(_manifest(file)), "set -e\n")
+
+        file["actions"]["compress_video"] = True
+        file["analysis"]["compression_priority"] = "none"
+        self.assertIn(
+            "-c:v libx265 -crf 21 -preset medium -tag:v hvc1",
+            _run_script(_manifest(file)),
+        )
+
+    def test_selected_audio_uses_per_output_codec(self):
+        file = _file("/media/movie.mp4", compliant=True)
+        file["source"]["audio"] = [
+            {"index": 0, "codec": "AAC", "tags": None},
+            {"index": 1, "codec": "Opus", "tags": None},
+            {"index": 2, "codec": "AAC", "tags": None},
+        ]
+        file["actions"]["keep_audio"] = [1, 2]
+        output = _run_script(_manifest(file))
+        self.assertIn("-c:v copy -map 0:a:1 -c:a:0 aac -map 0:a:2 -c:a:1 copy", output)
 
     def test_generated_commands_quote_paths(self):
         output = _run_script(_manifest(_file("/media/my movie.mkv")))
@@ -204,19 +244,46 @@ class TestScan(unittest.TestCase):
         for title, expected in cases:
             with self.subTest(title=title):
                 path = Path("/media/movie.mkv")
-                meta = _file(str(path))["meta"]
-                meta["title"] = title
+                source = _file(str(path))["source"]
+                source["title"] = title
                 stdout = io.StringIO()
 
                 with (
                     patch("app.faststart._scanner._walk", return_value=iter([path])),
-                    patch("app.faststart._scanner._transform", return_value=meta),
+                    patch("app.faststart._scanner._transform", return_value=source),
                     redirect_stdout(stdout),
                 ):
                     asyncio.run(scan(Path("/media")))
 
                 data = yaml.safe_load(stdout.getvalue())
-                self.assertEqual(data["files"][0]["drop_title"], expected)
+                self.assertEqual(data["files"][0]["actions"]["drop_title"], expected)
+
+    def test_scan_defaults_to_compression_only_for_high_priority(self):
+        path = Path("/media/movie.mp4")
+        source = _file(str(path), compliant=True)["source"]
+        source["duration_seconds"] = 3600
+        for bitrate, priority in [
+            (None, "manual"),
+            (3_999_999, "none"),
+            (4_000_000, "review"),
+            (5_999_999, "review"),
+            (6_000_000, "high"),
+        ]:
+            with self.subTest(bitrate=bitrate):
+                source["video"]["bitrate_bps"] = bitrate
+                stdout = io.StringIO()
+                with (
+                    patch("app.faststart._scanner._walk", return_value=iter([path])),
+                    patch("app.faststart._scanner._transform", return_value=source),
+                    redirect_stdout(stdout),
+                ):
+                    asyncio.run(scan(Path("/media")))
+
+                file = yaml.safe_load(stdout.getvalue())["files"][0]
+                self.assertEqual(file["source"]["video"]["bitrate_bps"], bitrate)
+                self.assertEqual(file["analysis"]["compression_priority"], priority)
+                self.assertEqual(file["analysis"]["estimated_encode_minutes"], 32)
+                self.assertEqual(file["actions"]["compress_video"], priority == "high")
 
     def test_walk_ignores_generated_backup_and_temporary_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -254,6 +321,20 @@ class TestCleanup(unittest.TestCase):
             self.assertFalse(backup.exists())
             self.assertEqual(stdout, f"removed {backup}\n")
             self.assertEqual(stderr, "")
+
+    def test_cleanup_includes_compression_only_action(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "movie.mp4"
+            backup = Path(directory) / "movie.old.mp4"
+            source.touch()
+            backup.touch()
+            file = _file(str(source), compliant=True)
+            file["actions"]["compress_video"] = True
+
+            result, stdout, stderr = _run_main(["cleanup"], _manifest(file))
+
+            self.assertEqual((result, stdout, stderr), (0, f"removed {backup}\n", ""))
+            self.assertFalse(backup.exists())
 
     def test_cleanup_skips_missing_backup(self):
         with tempfile.TemporaryDirectory() as directory:

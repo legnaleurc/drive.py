@@ -1,29 +1,50 @@
-from typing import TypedDict
-
-
-class SubtitleStream(TypedDict):
-    index: int
-    enabled: bool
-    tags: dict | None
+from typing import Literal, TypedDict
 
 
 class AudioStream(TypedDict):
     index: int
-    is_aac: bool
-    enabled: bool
-    tags: dict | None
+    codec: str
+    tags: dict[str, object] | None
 
 
-class MediaContainer(TypedDict):
-    video_codec: str
-    is_mp4: bool
-    is_faststart: bool
+class SubtitleStream(TypedDict):
+    index: int
+    tags: dict[str, object] | None
+
+
+class VideoStream(TypedDict):
+    codec: str
+    width: int | None
+    height: int | None
+    fps: float | None
+    bitrate_bps: int | None
+
+
+class MediaSource(TypedDict):
+    container: str
+    streamable: bool
     title: str | None
-    audios: list[AudioStream]
+    duration_seconds: float | None
+    size_bytes: int
+    video: VideoStream
+    audio: list[AudioStream]
     subtitles: list[SubtitleStream]
+
+
+class MediaAnalysis(TypedDict):
+    compression_priority: Literal["high", "review", "manual", "none"]
+    estimated_encode_minutes: int | None
+
+
+class MediaActions(TypedDict):
+    compress_video: bool
+    drop_title: bool
+    keep_audio: list[int]
+    keep_subtitles: list[int]
 
 
 class MediaDescriptor(TypedDict):
     path: str
-    drop_title: bool
-    meta: MediaContainer
+    source: MediaSource
+    analysis: MediaAnalysis
+    actions: MediaActions
