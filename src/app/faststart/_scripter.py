@@ -8,8 +8,6 @@ from ._operations import VIDEO_CODEC_SET, get_operation_paths, needs_processing
 from ._types import AudioStream, MediaDescriptor
 
 
-H264_PRESET = "veryslow"
-H264_CRF = "18"
 HEVC_PRESET = "medium"
 HEVC_CRF = "21"
 MP4_FLAGS = "+faststart"
@@ -98,20 +96,18 @@ def _build_ffmpeg_options(file_data: MediaDescriptor) -> list[str]:
 
 def _get_video_cmd(video_codec: str, compress_video: bool) -> list[str]:
     mapping = ["-map", "0:v:0"]
-    if compress_video:
-        return mapping + [
-            "-c:v",
-            "libx265",
-            "-crf",
-            HEVC_CRF,
-            "-preset",
-            HEVC_PRESET,
-            "-tag:v",
-            "hvc1",
-        ]
-    if video_codec in VIDEO_CODEC_SET:
+    if not compress_video and video_codec in VIDEO_CODEC_SET:
         return mapping + ["-c:v", "copy"]
-    return mapping + ["-c:v", "libx264", "-crf", H264_CRF, "-preset", H264_PRESET]
+    return mapping + [
+        "-c:v",
+        "libx265",
+        "-crf",
+        HEVC_CRF,
+        "-preset",
+        HEVC_PRESET,
+        "-tag:v",
+        "hvc1",
+    ]
 
 
 def _get_audio_cmd(audios: list[AudioStream], keep_audio: list[int]) -> list[str]:

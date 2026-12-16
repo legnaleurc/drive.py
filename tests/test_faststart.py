@@ -111,8 +111,8 @@ class TestScript(unittest.TestCase):
         self.assertIn("transcode() {\n", output)
         self.assertIn(
             "transcode /media/movie.mkv /media/movie.tmp.mp4 "
-            "/media/movie.old.mkv /media/movie.mp4 -map 0:v:0 -c:v libx264 "
-            "-crf 18 -preset veryslow\n",
+            "/media/movie.old.mkv /media/movie.mp4 -map 0:v:0 -c:v libx265 "
+            "-crf 21 -preset medium -tag:v hvc1\n",
             output,
         )
         self.assertEqual(output.count("ffmpeg -nostdin"), 1)
