@@ -8,8 +8,8 @@ from ._operations import VIDEO_CODEC_SET, get_operation_paths, needs_processing
 from ._types import AudioStream, MediaDescriptor
 
 
-HEVC_PRESET = "medium"
-HEVC_CRF = "21"
+AV1_PRESET = "6"
+AV1_CRF = "32"
 MP4_FLAGS = "+faststart"
 
 TRANSCODE_FUNCTION_TEMPLATE = """\
@@ -100,13 +100,11 @@ def _get_video_cmd(video_codec: str, compress_video: bool) -> list[str]:
         return mapping + ["-c:v", "copy"]
     return mapping + [
         "-c:v",
-        "libx265",
+        "libsvtav1",
         "-crf",
-        HEVC_CRF,
+        AV1_CRF,
         "-preset",
-        HEVC_PRESET,
-        "-tag:v",
-        "hvc1",
+        AV1_PRESET,
     ]
 
 

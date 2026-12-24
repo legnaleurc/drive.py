@@ -4,7 +4,7 @@ from typing import NamedTuple
 from ._types import MediaAnalysis, MediaDescriptor, MediaSource
 
 
-VIDEO_CODEC_SET = {"AVC", "HEVC"}
+VIDEO_CODEC_SET = {"AVC", "HEVC", "AV1"}
 
 
 class OperationPaths(NamedTuple):
@@ -25,36 +25,30 @@ def analyze(source: MediaSource) -> MediaAnalysis:
     if not width or not height:
         return analysis
 
-    # Representative timings from the read-only Star library benchmark on the
-    # reference machine (Ryzen 7 7800X3D, x265 CRF 21 / medium). Each rate is
-    # wall-clock seconds per source second for two five-second clips per file.
-    # Measured ranges were 1.74–2.74 for 4K30 and 0.40–0.66 for 1080p30.
-    # 1080p60 ranged from 0.78–0.96, and the single 4K60 sample took 4.57.
-    # The 720p30, 720p60, and SD30 rates each come from one sampled file.
+    # Wall-clock seconds per source second on the Ryzen 7 7800X3D, using
+    # SVT-AV1 preset 6 / CRF 32 on two five-second clips per file. The tested
+    # groups averaged 0.87 for 1080p30, 1.19 for 1080p60, and 3.51 for 4K60.
+    speed = None
     if width >= 3500 or height >= 2000:
-        standard_speed, high_speed = 2.24, 4.57
+        if fps and fps > 40:
+            speed = 3.51
     elif width >= 1850 or height >= 1000:
-        standard_speed, high_speed = 0.53, 0.84
+        if fps:
+            speed = 1.19 if fps > 40 else 0.87
         if video["codec"] == "AVC" and bitrate is not None:
-            # In existing benchmarks, 4 Mb/s caught 14 of 15 samples projected
+            # In the HEVC benchmark, 4 Mb/s caught 14 of 15 samples projected
             # to save at least 25%. At 6 Mb/s, 6 of 15 qualified and the library
-            # review queue was nearly halved. Both cutoffs guide review only.
+            # review queue was nearly halved. Both cutoffs guide planning.
             if bitrate >= 6_000_000:
                 analysis["compression_priority"] = "high"
             elif bitrate >= 4_000_000:
                 analysis["compression_priority"] = "review"
             else:
                 analysis["compression_priority"] = "none"
-    elif width >= 1200 or height >= 650:
-        standard_speed, high_speed = 0.30, 0.56
-    else:
-        standard_speed, high_speed = 0.17, None
 
     duration = source["duration_seconds"]
-    if fps and duration:
-        speed = high_speed if fps > 40 else standard_speed
-        if speed is not None:
-            analysis["estimated_encode_minutes"] = round(duration * speed / 60)
+    if duration and speed is not None:
+        analysis["estimated_encode_minutes"] = round(duration * speed / 60)
     return analysis
 
 

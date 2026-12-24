@@ -111,8 +111,8 @@ class TestScript(unittest.TestCase):
         self.assertIn("transcode() {\n", output)
         self.assertIn(
             "transcode /media/movie.mkv /media/movie.tmp.mp4 "
-            "/media/movie.old.mkv /media/movie.mp4 -map 0:v:0 -c:v libx265 "
-            "-crf 21 -preset medium -tag:v hvc1\n",
+            "/media/movie.old.mkv /media/movie.mp4 -map 0:v:0 -c:v libsvtav1 "
+            "-crf 32 -preset 6\n",
             output,
         )
         self.assertEqual(output.count("ffmpeg -nostdin"), 1)
@@ -139,9 +139,15 @@ class TestScript(unittest.TestCase):
         file["actions"]["compress_video"] = True
         file["analysis"]["compression_priority"] = "none"
         self.assertIn(
-            "-c:v libx265 -crf 21 -preset medium -tag:v hvc1",
+            "-c:v libsvtav1 -crf 32 -preset 6",
             _run_script(_manifest(file)),
         )
+
+    def test_existing_av1_is_copied_for_remux(self):
+        file = _file("/media/movie.mkv")
+        file["source"]["video"]["codec"] = "AV1"
+        output = _run_script(_manifest(file))
+        self.assertIn("-map 0:v:0 -c:v copy", output)
 
     def test_selected_audio_uses_per_output_codec(self):
         file = _file("/media/movie.mp4", compliant=True)
@@ -282,7 +288,7 @@ class TestScan(unittest.TestCase):
                 file = yaml.safe_load(stdout.getvalue())["files"][0]
                 self.assertEqual(file["source"]["video"]["bitrate_bps"], bitrate)
                 self.assertEqual(file["analysis"]["compression_priority"], priority)
-                self.assertEqual(file["analysis"]["estimated_encode_minutes"], 32)
+                self.assertEqual(file["analysis"]["estimated_encode_minutes"], 52)
                 self.assertEqual(file["actions"]["compress_video"], priority == "high")
 
     def test_walk_ignores_generated_backup_and_temporary_files(self):
