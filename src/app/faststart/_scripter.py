@@ -8,8 +8,34 @@ from ._operations import VIDEO_CODEC_SET, get_operation_paths, needs_processing
 from ._types import AudioStream, MediaDescriptor
 
 
-AV1_PRESET = "6"
-AV1_CRF = "32"
+ENCODER_OPTIONS = {
+    "svt-av1": ("-c:v", "libsvtav1", "-crf", "32", "-preset", "6"),
+    # QVBR 23 is AMD's documented starting point. NVENC CQ is its own scale.
+    "amf": (
+        "-c:v",
+        "av1_amf",
+        "-quality",
+        "quality",
+        "-rc",
+        "qvbr",
+        "-qvbr_quality_level",
+        "23",
+    ),
+    "nvenc": (
+        "-c:v",
+        "av1_nvenc",
+        "-preset",
+        "p6",
+        "-tune",
+        "hq",
+        "-rc",
+        "vbr",
+        "-cq",
+        "32",
+        "-b:v",
+        "0",
+    ),
+}
 MP4_FLAGS = "+faststart"
 
 TRANSCODE_FUNCTION_TEMPLATE = """\
@@ -54,7 +80,7 @@ transcode() {
 """
 
 
-async def script() -> None:
+async def script(encoder: str = "svt-av1") -> None:
     data = yaml.safe_load(sys.stdin)
     files: list[MediaDescriptor] = data["files"]
     files = [file_data for file_data in files if needs_processing(file_data)]
@@ -62,6 +88,32 @@ async def script() -> None:
     print("set -e")
     if not files:
         return
+
+    encode_options = ENCODER_OPTIONS[encoder]
+    if encoder != "svt-av1" and any(_needs_video_encode(file) for file in files):
+        print()
+        check = [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x192:rate=30",
+            "-frames:v",
+            "1",
+            *encode_options,
+            "-f",
+            "null",
+            "-",
+        ]
+        print(f"if ! {shlex.join(check)}; then")
+        message = f"AV1 encoder {encoder} could not initialize with this host's ffmpeg"
+        print(f"    echo {shlex.quote(message)} >&2")
+        print("    exit 1")
+        print("fi")
 
     print()
     print(TRANSCODE_FUNCTION_TEMPLATE.replace("@MP4_FLAGS@", shlex.quote(MP4_FLAGS)))
@@ -73,15 +125,27 @@ async def script() -> None:
             str(paths.temporary),
             str(paths.backup),
             str(paths.final),
-            *_build_ffmpeg_options(file_data),
+            *_build_ffmpeg_options(file_data, encode_options),
         ]
         print(shlex.join(cmd))
 
 
-def _build_ffmpeg_options(file_data: MediaDescriptor) -> list[str]:
+def _needs_video_encode(file_data: MediaDescriptor) -> bool:
+    return (
+        file_data["actions"]["compress_video"]
+        or file_data["source"]["video"]["codec"] not in VIDEO_CODEC_SET
+    )
+
+
+def _build_ffmpeg_options(
+    file_data: MediaDescriptor, encode_options: tuple[str, ...]
+) -> list[str]:
     source = file_data["source"]
     actions = file_data["actions"]
-    video_cmd = _get_video_cmd(source["video"]["codec"], actions["compress_video"])
+    video_cmd = ["-map", "0:v:0"]
+    video_cmd.extend(
+        encode_options if _needs_video_encode(file_data) else ("-c:v", "copy")
+    )
     audio_cmd = _get_audio_cmd(source["audio"], actions["keep_audio"])
     subtitle_cmd = [
         option
@@ -92,20 +156,6 @@ def _build_ffmpeg_options(file_data: MediaDescriptor) -> list[str]:
     title_cmd = _get_title_cmd(actions["drop_title"])
 
     return video_cmd + audio_cmd + subtitle_cmd + title_cmd
-
-
-def _get_video_cmd(video_codec: str, compress_video: bool) -> list[str]:
-    mapping = ["-map", "0:v:0"]
-    if not compress_video and video_codec in VIDEO_CODEC_SET:
-        return mapping + ["-c:v", "copy"]
-    return mapping + [
-        "-c:v",
-        "libsvtav1",
-        "-crf",
-        AV1_CRF,
-        "-preset",
-        AV1_PRESET,
-    ]
 
 
 def _get_audio_cmd(audios: list[AudioStream], keep_audio: list[int]) -> list[str]:

@@ -7,7 +7,7 @@ from typing import Literal
 from ._cleanup import cleanup
 from ._revert import revert
 from ._scanner import scan
-from ._scripter import script
+from ._scripter import ENCODER_OPTIONS, script
 
 
 async def main(args: list[str]) -> int:
@@ -27,7 +27,15 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
     scan_parser = subparsers.add_parser("scan", help="Scan a given path")
     scan_parser.add_argument("path", help="Path to scan")
 
-    subparsers.add_parser("script", help="Generate script to stdout from stdin")
+    script_parser = subparsers.add_parser(
+        "script", help="Generate script to stdout from stdin"
+    )
+    script_parser.add_argument(
+        "--encoder",
+        choices=ENCODER_OPTIONS,
+        default="svt-av1",
+        help="AV1 encoder on the host running the generated script (default: svt-av1)",
+    )
 
     subparsers.add_parser("cleanup", help="Remove old files from stdin manifest")
     subparsers.add_parser("revert", help="Restore old files from stdin manifest")
@@ -39,7 +47,7 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
             path: str = kwargs.path
             return lambda: scan(Path(path))
         case "script":
-            return lambda: script()
+            return lambda: script(kwargs.encoder)
         case "cleanup":
             return lambda: cleanup()
         case "revert":

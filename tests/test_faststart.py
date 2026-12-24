@@ -163,8 +163,45 @@ class TestScript(unittest.TestCase):
     def test_existing_av1_is_copied_for_remux(self):
         file = _file("/media/movie.mkv")
         file["source"]["video"]["codec"] = "AV1"
-        output = _run_script(_manifest(file))
+        result, output, _ = _run_main(["script", "--encoder", "nvenc"], _manifest(file))
+        self.assertEqual(result, 0)
         self.assertIn("-map 0:v:0 -c:v copy", output)
+        self.assertNotIn("av1_nvenc", output)
+
+    def test_hardware_encoder_is_used_for_preflight_and_encode(self):
+        for choice, encoder in [("amf", "av1_amf"), ("nvenc", "av1_nvenc")]:
+            with self.subTest(choice=choice):
+                result, output, _ = _run_main(
+                    ["script", "--encoder", choice],
+                    _manifest(_file("/media/movie.mkv")),
+                )
+                self.assertEqual(result, 0)
+                self.assertIn(f"-frames:v 1 -c:v {encoder}", output)
+                self.assertIn(f"-map 0:v:0 -c:v {encoder}", output)
+
+    def test_failed_hardware_preflight_leaves_media_in_place(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "movie.mkv"
+            source.touch()
+            ffmpeg = root / "ffmpeg"
+            ffmpeg.write_text("#!/bin/sh\nexit 1\n")
+            ffmpeg.chmod(0o755)
+            _, output, _ = _run_main(
+                ["script", "--encoder", "amf"], _manifest(_file(str(source)))
+            )
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}
+            process = subprocess.run(
+                ["sh"],
+                input=output,
+                text=True,
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(process.returncode, 1)
+            self.assertIn("AV1 encoder amf could not initialize", process.stderr)
+            self.assertEqual(set(root.iterdir()), {source, ffmpeg})
 
     def test_selected_audio_uses_per_output_codec(self):
         file = _file("/media/movie.mp4", compliant=True)
