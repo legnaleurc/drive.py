@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from ._cleanup import cleanup
+from ._revert import revert
 from ._scanner import scan
 from ._scripter import script
 
@@ -29,9 +30,10 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
     subparsers.add_parser("script", help="Generate script to stdout from stdin")
 
     subparsers.add_parser("cleanup", help="Remove old files from stdin manifest")
+    subparsers.add_parser("revert", help="Restore old files from stdin manifest")
 
     kwargs = parser.parse_args(args)
-    command: Literal["scan", "script", "cleanup"] = kwargs.command
+    command: Literal["scan", "script", "cleanup", "revert"] = kwargs.command
     match command:
         case "scan":
             path: str = kwargs.path
@@ -40,3 +42,5 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
             return lambda: script()
         case "cleanup":
             return lambda: cleanup()
+        case "revert":
+            return lambda: revert()

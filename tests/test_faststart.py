@@ -427,6 +427,50 @@ class TestCleanup(unittest.TestCase):
             self.assertTrue(backup.exists())
 
 
+class TestRevert(unittest.TestCase):
+    def test_revert_restores_original_after_completed_or_interrupted_transcode(self):
+        for suffix in (".mp4", ".mkv"):
+            for output_name in ("movie.mp4", "movie.tmp.mp4", None):
+                with (
+                    self.subTest(suffix=suffix, output_name=output_name),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    source = root / f"movie{suffix}"
+                    backup = root / f"movie.old{suffix}"
+                    backup.write_text("original")
+                    if output_name is not None:
+                        (root / output_name).write_text("transcoded")
+                    data = _manifest(_file(str(source)))
+
+                    self.assertEqual(
+                        _run_main(["revert"], data), (0, f"restored {source}\n", "")
+                    )
+                    self.assertEqual(source.read_text(), "original")
+                    self.assertEqual(list(root.iterdir()), [source])
+                    self.assertEqual(_run_main(["revert"], data), (0, "", ""))
+
+    def test_revert_preserves_files_when_non_mp4_source_already_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "movie.mkv"
+            backup = root / "movie.old.mkv"
+            final = root / "movie.mp4"
+            source.write_text("existing")
+            backup.write_text("original")
+            final.write_text("transcoded")
+
+            result, stdout, stderr = _run_main(
+                ["revert"], _manifest(_file(str(source)))
+            )
+
+            self.assertEqual((result, stdout), (1, ""))
+            self.assertIn(f"source already exists: {source}", stderr)
+            self.assertEqual(source.read_text(), "existing")
+            self.assertEqual(backup.read_text(), "original")
+            self.assertEqual(final.read_text(), "transcoded")
+
+
 class TestArguments(unittest.TestCase):
     def test_script_no_longer_accepts_output_directory(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
