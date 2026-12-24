@@ -1,4 +1,4 @@
-from pathlib import Path
+from pathlib import PurePath
 from typing import NamedTuple
 
 from ._types import MediaAnalysis, MediaDescriptor, MediaSource
@@ -7,11 +7,11 @@ from ._types import MediaAnalysis, MediaDescriptor, MediaSource
 VIDEO_CODEC_SET = {"AVC", "HEVC", "AV1"}
 
 
-class OperationPaths(NamedTuple):
-    source: Path
-    temporary: Path
-    backup: Path
-    final: Path
+class OperationPaths[PathType: PurePath](NamedTuple):
+    source: PathType
+    temporary: PathType
+    backup: PathType
+    final: PathType
 
 
 def analyze(source: MediaSource) -> MediaAnalysis:
@@ -82,7 +82,9 @@ def needs_processing(file_data: MediaDescriptor) -> bool:
     )
 
 
-def get_operation_paths(source: Path) -> OperationPaths:
+def get_operation_paths[PathType: PurePath](
+    source: PathType,
+) -> OperationPaths[PathType]:
     return OperationPaths(
         source=source,
         temporary=source.with_name(f"{source.stem}.tmp.mp4"),

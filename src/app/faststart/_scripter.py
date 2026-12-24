@@ -1,6 +1,6 @@
 import shlex
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import yaml
 
@@ -79,13 +79,72 @@ transcode() {
 }
 """
 
+POWERSHELL_TRANSCODE_FUNCTION = """\
+function Invoke-Transcode {
+    param(
+        [string]$SourcePath,
+        [string]$TempPath,
+        [string]$BackupPath,
+        [string]$FinalPath,
+        [string[]]$EncoderArguments
+    )
 
-async def script(encoder: str = "svt-av1") -> None:
+    $hasSource = Test-Path -LiteralPath $SourcePath
+    $hasTemp = Test-Path -LiteralPath $TempPath
+    $hasBackup = Test-Path -LiteralPath $BackupPath
+    $hasFinal = Test-Path -LiteralPath $FinalPath
+
+    if ($hasBackup -and $hasFinal) {
+        if ((($SourcePath -eq $FinalPath) -or !$hasSource) -and !$hasTemp) {
+            return
+        }
+        throw "inconsistent transcode state: $SourcePath"
+    }
+
+    if ($hasBackup -and $hasTemp) {
+        if (!$hasSource -and !$hasFinal) {
+            Move-Item -LiteralPath $TempPath -Destination $FinalPath
+            return
+        }
+        throw "inconsistent transcode state: $SourcePath"
+    }
+
+    if ($hasBackup -or (($SourcePath -ne $FinalPath) -and $hasFinal) -or !$hasSource) {
+        throw "inconsistent transcode state: $SourcePath"
+    }
+
+    & ffmpeg.exe -nostdin -y -i $SourcePath @EncoderArguments -movflags @MP4_FLAGS@ $TempPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "FFmpeg exited with code ${LASTEXITCODE}: $SourcePath"
+    }
+    Move-Item -LiteralPath $SourcePath -Destination $BackupPath
+    Move-Item -LiteralPath $TempPath -Destination $FinalPath
+}
+"""
+
+
+def _powershell_quote(value: str) -> str:
+    for quote in ("'", "‘", "’", "‚", "‛"):
+        value = value.replace(quote, quote * 2)
+    return "'" + value + "'"
+
+
+async def script(encoder: str = "svt-av1", shell: str = "posix") -> None:
     data = yaml.safe_load(sys.stdin)
     files: list[MediaDescriptor] = data["files"]
     files = [file_data for file_data in files if needs_processing(file_data)]
 
-    print("set -e")
+    powershell = shell == "powershell"
+    path_type = PureWindowsPath if powershell else Path
+    sources = [path_type(file_data["path"]) for file_data in files]
+    if powershell:
+        for path in sources:
+            if path.root and not path.drive:
+                raise ValueError(
+                    f"PowerShell requires a Windows drive or UNC path for {path}"
+                )
+
+    print("$ErrorActionPreference = 'Stop'" if powershell else "set -e")
     if not files:
         return
 
@@ -93,7 +152,6 @@ async def script(encoder: str = "svt-av1") -> None:
     if encoder != "svt-av1" and any(_needs_video_encode(file) for file in files):
         print()
         check = [
-            "ffmpeg",
             "-nostdin",
             "-hide_banner",
             "-loglevel",
@@ -107,27 +165,35 @@ async def script(encoder: str = "svt-av1") -> None:
             *encode_options,
             "-f",
             "null",
-            "-",
+            "NUL" if powershell else "-",
         ]
-        print(f"if ! {shlex.join(check)}; then")
         message = f"AV1 encoder {encoder} could not initialize with this host's ffmpeg"
-        print(f"    echo {shlex.quote(message)} >&2")
-        print("    exit 1")
-        print("fi")
+        if powershell:
+            print("& ffmpeg.exe " + " ".join(map(_powershell_quote, check)))
+            print("if ($LASTEXITCODE -ne 0) {")
+            print(f"    throw {_powershell_quote(message)}")
+            print("}")
+        else:
+            print(f"if ! ffmpeg {shlex.join(check)}; then")
+            print(f"    echo {shlex.quote(message)} >&2")
+            print("    exit 1")
+            print("fi")
 
     print()
-    print(TRANSCODE_FUNCTION_TEMPLATE.replace("@MP4_FLAGS@", shlex.quote(MP4_FLAGS)))
-    for file_data in files:
-        paths = get_operation_paths(Path(file_data["path"]))
-        cmd = [
-            "transcode",
-            str(paths.source),
-            str(paths.temporary),
-            str(paths.backup),
-            str(paths.final),
-            *_build_ffmpeg_options(file_data, encode_options),
-        ]
-        print(shlex.join(cmd))
+    template = (
+        POWERSHELL_TRANSCODE_FUNCTION if powershell else TRANSCODE_FUNCTION_TEMPLATE
+    )
+    quote = _powershell_quote if powershell else shlex.quote
+    print(template.replace("@MP4_FLAGS@", quote(MP4_FLAGS)))
+    for file_data, source in zip(files, sources, strict=True):
+        paths = [str(path) for path in get_operation_paths(source)]
+        options = _build_ffmpeg_options(file_data, encode_options)
+        if powershell:
+            arguments = " ".join(map(quote, paths))
+            ffmpeg_options = ", ".join(map(quote, options))
+            print(f"Invoke-Transcode {arguments} @({ffmpeg_options})")
+        else:
+            print(shlex.join(["transcode", *paths, *options]))
 
 
 def _needs_video_encode(file_data: MediaDescriptor) -> bool:

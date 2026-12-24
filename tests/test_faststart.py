@@ -148,6 +148,32 @@ class TestScript(unittest.TestCase):
                 file["actions"]["drop_title"] = True
                 self.assertIn("-metadata title=", _run_script(_manifest(file)))
 
+    def test_powershell_quotes_unc_paths_and_uses_selected_encoder(self):
+        file = _file(r"\\STACK\download\tmp\movie's [1].mkv")
+        result, output, error = _run_main(
+            ["script", "--shell", "powershell", "--encoder", "amf"],
+            _manifest(file),
+        )
+        self.assertEqual((result, error), (0, ""))
+        self.assertIn("$ErrorActionPreference = 'Stop'", output)
+        self.assertIn("'-frames:v' '1' '-c:v' 'av1_amf'", output)
+        self.assertIn(
+            r"Invoke-Transcode '\\STACK\download\tmp\movie''s [1].mkv' "
+            r"'\\STACK\download\tmp\movie''s [1].tmp.mp4' "
+            r"'\\STACK\download\tmp\movie''s [1].old.mkv' "
+            r"'\\STACK\download\tmp\movie''s [1].mp4' "
+            "@('-map', '0:v:0', '-c:v', 'av1_amf'",
+            output,
+        )
+
+    def test_powershell_rejects_unmapped_posix_paths(self):
+        result, output, error = _run_main(
+            ["script", "--shell", "powershell"],
+            _manifest(_file("/mnt/download/movie.mkv")),
+        )
+        self.assertEqual((result, output), (1, ""))
+        self.assertIn("PowerShell requires a Windows drive or UNC path", error)
+
     def test_compression_requires_action_even_for_high_priority(self):
         file = _file("/media/movie.mp4", compliant=True)
         file["analysis"]["compression_priority"] = "high"

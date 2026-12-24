@@ -36,6 +36,12 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
         default="svt-av1",
         help="AV1 encoder on the host running the generated script (default: svt-av1)",
     )
+    script_parser.add_argument(
+        "--shell",
+        choices=("posix", "powershell"),
+        default="posix",
+        help="Shell on the execution host (default: posix)",
+    )
 
     subparsers.add_parser("cleanup", help="Remove old files from stdin manifest")
     subparsers.add_parser("revert", help="Restore old files from stdin manifest")
@@ -47,7 +53,7 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
             path: str = kwargs.path
             return lambda: scan(Path(path))
         case "script":
-            return lambda: script(kwargs.encoder)
+            return lambda: script(kwargs.encoder, kwargs.shell)
         case "cleanup":
             return lambda: cleanup()
         case "revert":
