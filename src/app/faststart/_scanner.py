@@ -2,10 +2,10 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-import magic
 import yaml
 from pymediainfo import MediaInfo, Track
 
+from .._mime import detect_mime
 from ._operations import analyze, is_compatible_webm
 from ._types import AudioStream, MediaDescriptor, MediaSource, SubtitleStream
 
@@ -57,8 +57,7 @@ def _is_generated_file(file_path: Path) -> bool:
 
 
 def _is_video(file_path: Path) -> bool:
-    mime_type = magic.from_file(file_path, mime=True)  # type: ignore
-    return mime_type.startswith("video/")
+    return detect_mime(file_path).startswith("video/")
 
 
 def _get_tags(track: Track) -> dict[str, object] | None:

@@ -2,8 +2,9 @@ import asyncio
 import sys
 from pathlib import Path
 
-import magic
 import yaml
+
+from .._mime import detect_mime
 
 
 _CONCURRENCY = 8
@@ -12,7 +13,7 @@ _sem = asyncio.Semaphore(_CONCURRENCY)
 
 async def _detect_mime(path: Path) -> str:
     async with _sem:
-        return await asyncio.to_thread(magic.from_file, str(path), mime=True)  # type: ignore
+        return await asyncio.to_thread(detect_mime, path)
 
 
 def _write_entry(entry: dict) -> None:

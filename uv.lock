@@ -119,12 +119,18 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pymediainfo" },
-    { name = "python-magic" },
-    { name = "wcpan-drive-cli" },
+    { name = "python-magic", marker = "sys_platform != 'win32'" },
+    { name = "pyyaml" },
+    { name = "wcpan-drive-cli", marker = "sys_platform != 'win32'" },
     { name = "wcpan-drive-sqlite" },
     { name = "wcpan-drive-synology" },
     { name = "wcpan-jav" },
     { name = "wcpan-logging" },
+]
+
+[package.optional-dependencies]
+windows-drive-cli = [
+    { name = "wcpan-drive-cli", marker = "sys_platform == 'win32'" },
 ]
 
 [package.dev-dependencies]
@@ -135,13 +141,16 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "pymediainfo", specifier = ">=7.0.1,<8.0.0" },
-    { name = "python-magic", specifier = ">=0.4.27,<0.5.0" },
-    { name = "wcpan-drive-cli", specifier = ">=5.0.0,<6.0.0" },
+    { name = "python-magic", marker = "sys_platform != 'win32'", specifier = ">=0.4.27,<0.5.0" },
+    { name = "pyyaml", specifier = ">=6.0.1,<7.0.0" },
+    { name = "wcpan-drive-cli", marker = "sys_platform != 'win32'", specifier = ">=5.0.0,<6.0.0" },
+    { name = "wcpan-drive-cli", marker = "sys_platform == 'win32' and extra == 'windows-drive-cli'", specifier = ">=5.0.0,<6.0.0" },
     { name = "wcpan-drive-sqlite", specifier = ">=4.0.0,<5.0.0" },
     { name = "wcpan-drive-synology", specifier = ">=4.0.0,<5.0.0" },
     { name = "wcpan-jav", specifier = ">=0.3.1,<0.4.0" },
     { name = "wcpan-logging", specifier = ">=2.1.0,<3.0.0" },
 ]
+provides-extras = ["windows-drive-cli"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ruff", specifier = ">=0.11.10,<1.0.0" }]

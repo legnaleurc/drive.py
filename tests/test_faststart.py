@@ -6,13 +6,14 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from mimetypes import MimeTypes
 from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
 from app.faststart._main import _parse_args, main
-from app.faststart._scanner import _walk, scan
+from app.faststart._scanner import _is_video, _walk, scan
 from app.faststart._scripter import script
 
 
@@ -300,6 +301,17 @@ class TestScript(unittest.TestCase):
 
 
 class TestScan(unittest.TestCase):
+    def test_windows_uses_builtin_mime_lookup_without_python_magic(self):
+        with (
+            patch("app._mime.sys.platform", "win32"),
+            patch("app._mime.mimetypes.guess_file_type", MimeTypes().guess_file_type),
+            patch.dict(sys.modules, {"magic": None}),
+        ):
+            self.assertTrue(_is_video(Path("movie.mp4")))
+            self.assertTrue(_is_video(Path("movie.MKV")))
+            self.assertFalse(_is_video(Path("notes.txt")))
+            self.assertFalse(_is_video(Path("unknown.extension")))
+
     def test_scan_drops_non_null_titles_by_default(self):
         cases = [(None, False), ("Movie Title", True), ("", True)]
 

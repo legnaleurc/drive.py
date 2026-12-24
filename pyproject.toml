@@ -9,13 +9,18 @@ authors = [
 requires-python = ">=3.13,<4.0"
 dependencies = [
     "pymediainfo>=7.0.1,<8.0.0",
-    "python-magic>=0.4.27,<0.5.0",
-    "wcpan-drive-cli>=5.0.0,<6.0.0",
+    "python-magic>=0.4.27,<0.5.0; sys_platform != 'win32'",
+    "pyyaml>=6.0.1,<7.0.0",
+    "wcpan-drive-cli>=5.0.0,<6.0.0; sys_platform != 'win32'",
     "wcpan-drive-sqlite>=4.0.0,<5.0.0",
     "wcpan-drive-synology>=4.0.0,<5.0.0",
     "wcpan-jav>=0.3.1,<0.4.0",
     "wcpan-logging>=2.1.0,<3.0.0",
 ]
+
+[project.optional-dependencies]
+# The Drive CLI still uses libmagic for content-based MIME detection.
+windows-drive-cli = ["wcpan-drive-cli>=5.0.0,<6.0.0; sys_platform == 'win32'"]
 
 [dependency-groups]
 dev = [
