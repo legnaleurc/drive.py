@@ -149,36 +149,6 @@ async def script(encoder: str = "svt-av1", shell: str = "posix") -> None:
         return
 
     encode_options = ENCODER_OPTIONS[encoder]
-    if encoder != "svt-av1" and any(_needs_video_encode(file) for file in files):
-        print()
-        check = [
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x192:rate=30",
-            "-frames:v",
-            "1",
-            *encode_options,
-            "-f",
-            "null",
-            "NUL" if powershell else "-",
-        ]
-        message = f"AV1 encoder {encoder} could not initialize with this host's ffmpeg"
-        if powershell:
-            print("& ffmpeg.exe " + " ".join(map(_powershell_quote, check)))
-            print("if ($LASTEXITCODE -ne 0) {")
-            print(f"    throw {_powershell_quote(message)}")
-            print("}")
-        else:
-            print(f"if ! ffmpeg {shlex.join(check)}; then")
-            print(f"    echo {shlex.quote(message)} >&2")
-            print("    exit 1")
-            print("fi")
-
     print()
     template = (
         POWERSHELL_TRANSCODE_FUNCTION if powershell else TRANSCODE_FUNCTION_TEMPLATE
