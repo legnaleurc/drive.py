@@ -131,6 +131,23 @@ class TestScript(unittest.TestCase):
 
         self.assertEqual(output, "set -e\n")
 
+    def test_compatible_webm_and_mp4_codecs_pass_through(self):
+        for container, video, audio in [
+            ("WebM", "VP9", "Opus"),
+            ("WebM", "VP9", "Vorbis"),
+            ("MPEG-4", "HEVC", "AAC"),
+            ("MPEG-4", "AV1", "AAC"),
+        ]:
+            with self.subTest(container=container, video=video, audio=audio):
+                file = _file("/media/movie", compliant=True)
+                file["source"]["container"] = container
+                file["source"]["video"]["codec"] = video
+                file["source"]["audio"] = [{"index": 0, "codec": audio, "tags": None}]
+                file["actions"]["keep_audio"] = [0]
+                self.assertEqual(_run_script(_manifest(file)), "set -e\n")
+                file["actions"]["drop_title"] = True
+                self.assertIn("-metadata title=", _run_script(_manifest(file)))
+
     def test_compression_requires_action_even_for_high_priority(self):
         file = _file("/media/movie.mp4", compliant=True)
         file["analysis"]["compression_priority"] = "high"
@@ -270,8 +287,8 @@ class TestScan(unittest.TestCase):
         source["duration_seconds"] = 3600
         for bitrate, priority in [
             (None, "manual"),
-            (3_999_999, "none"),
-            (4_000_000, "review"),
+            (3_499_999, "none"),
+            (3_500_000, "review"),
             (5_999_999, "review"),
             (6_000_000, "high"),
         ]:
@@ -290,6 +307,32 @@ class TestScan(unittest.TestCase):
                 self.assertEqual(file["analysis"]["compression_priority"], priority)
                 self.assertEqual(file["analysis"]["estimated_encode_minutes"], 52)
                 self.assertEqual(file["actions"]["compress_video"], priority == "high")
+
+    def test_scan_limits_bitrate_review_to_mp4_avc(self):
+        path = Path("/media/movie.webm")
+        for container, codec in [
+            ("WebM", "VP9"),
+            ("MPEG-4", "HEVC"),
+            ("MPEG-4", "AV1"),
+            ("Matroska", "AVC"),
+        ]:
+            with self.subTest(container=container, codec=codec):
+                source = _file(str(path), compliant=True)["source"]
+                source["container"] = container
+                source["title"] = "Movie title"
+                source["video"].update(codec=codec, bitrate_bps=8_000_000)
+                stdout = io.StringIO()
+                with (
+                    patch("app.faststart._scanner._walk", return_value=iter([path])),
+                    patch("app.faststart._scanner._transform", return_value=source),
+                    redirect_stdout(stdout),
+                ):
+                    asyncio.run(scan(Path("/media")))
+
+                file = yaml.safe_load(stdout.getvalue())["files"][0]
+                self.assertEqual(file["analysis"]["compression_priority"], "none")
+                self.assertFalse(file["actions"]["compress_video"])
+                self.assertEqual(file["actions"]["drop_title"], container != "WebM")
 
     def test_walk_ignores_generated_backup_and_temporary_files(self):
         with tempfile.TemporaryDirectory() as directory:

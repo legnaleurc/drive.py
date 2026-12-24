@@ -6,7 +6,7 @@ import magic
 import yaml
 from pymediainfo import MediaInfo, Track
 
-from ._operations import analyze
+from ._operations import analyze, is_compatible_webm
 from ._types import AudioStream, MediaDescriptor, MediaSource, SubtitleStream
 
 
@@ -22,7 +22,8 @@ async def scan(root_path: Path) -> None:
                 "analysis": analysis,
                 "actions": {
                     "compress_video": analysis["compression_priority"] == "high",
-                    "drop_title": source["title"] is not None,
+                    "drop_title": source["title"] is not None
+                    and not is_compatible_webm(source),
                     "keep_audio": [stream["index"] for stream in source["audio"]],
                     "keep_subtitles": [],
                 },

@@ -18,8 +18,9 @@ def analyze(source: MediaSource) -> MediaAnalysis:
     video = source["video"]
     width, height, fps = video["width"], video["height"], video["fps"]
     bitrate = video["bitrate_bps"]
+    can_review_compression = source["container"] == "MPEG-4" and video["codec"] == "AVC"
     analysis: MediaAnalysis = {
-        "compression_priority": "manual",
+        "compression_priority": "manual" if can_review_compression else "none",
         "estimated_encode_minutes": None,
     }
     if not width or not height:
@@ -35,13 +36,15 @@ def analyze(source: MediaSource) -> MediaAnalysis:
     elif width >= 1850 or height >= 1000:
         if fps:
             speed = 1.19 if fps > 40 else 0.87
-        if video["codec"] == "AVC" and bitrate is not None:
-            # In the HEVC benchmark, 4 Mb/s caught 14 of 15 samples projected
-            # to save at least 25%. At 6 Mb/s, 6 of 15 qualified and the library
-            # review queue was nearly halved. Both cutoffs guide planning.
+        if can_review_compression and bitrate is not None:
+            # In the AV1 benchmark, the 3.74 Mb/s sample projected 67% savings,
+            # while the 3.39 Mb/s sample projected 25%. Lowering review to
+            # 3.5 Mb/s added seven files to the 148-file inventory's queue.
+            # Keep 6 Mb/s for automatic selection: 5.5 Mb/s would raise the
+            # automatic queue from six files to 96 in that inventory.
             if bitrate >= 6_000_000:
                 analysis["compression_priority"] = "high"
-            elif bitrate >= 4_000_000:
+            elif bitrate >= 3_500_000:
                 analysis["compression_priority"] = "review"
             else:
                 analysis["compression_priority"] = "none"
@@ -52,15 +55,26 @@ def analyze(source: MediaSource) -> MediaAnalysis:
     return analysis
 
 
+def is_compatible_webm(source: MediaSource) -> bool:
+    return (
+        source["container"] == "WebM"
+        and source["video"]["codec"] == "VP9"
+        and all(stream["codec"] in {"Opus", "Vorbis"} for stream in source["audio"])
+    )
+
+
 def needs_processing(file_data: MediaDescriptor) -> bool:
     source = file_data["source"]
     actions = file_data["actions"]
     audio = source["audio"]
-    return not (
+    compatible_mp4 = (
         source["video"]["codec"] in VIDEO_CODEC_SET
         and source["container"] == "MPEG-4"
         and source["streamable"]
         and all(stream["codec"] == "AAC" for stream in audio)
+    )
+    return not (
+        (compatible_mp4 or is_compatible_webm(source))
         and set(actions["keep_audio"]) == {stream["index"] for stream in audio}
         and not actions["keep_subtitles"]
         and not actions["drop_title"]
