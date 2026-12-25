@@ -36,6 +36,19 @@ ENCODER_OPTIONS = {
         "0",
     ),
 }
+LIBAOM_PRESERVE_FORMAT = (
+    "-c:v",
+    "libaom-av1",
+    "-crf",
+    "32",
+    "-b:v",
+    "0",
+    "-cpu-used",
+    "6",
+    "-pix_fmt",
+    "+",
+)
+DECODERS = ("cpu", "amf", "d3d11va", "cuda", "vaapi")
 MP4_FLAGS = "+faststart"
 
 TRANSCODE_FUNCTION_TEMPLATE = """\
@@ -73,7 +86,7 @@ transcode() {
         return 1
     fi
 
-    ffmpeg -nostdin -y -i "$src" "$@" -movflags @MP4_FLAGS@ "$tmp"
+    ffmpeg -nostdin -y "$@" -movflags @MP4_FLAGS@ "$tmp"
     mv -- "$src" "$old"
     mv -- "$tmp" "$final"
 }
@@ -86,7 +99,7 @@ function Invoke-Transcode {
         [string]$TempPath,
         [string]$BackupPath,
         [string]$FinalPath,
-        [string[]]$EncoderArguments
+        [string[]]$FFmpegArguments
     )
 
     $hasSource = Test-Path -LiteralPath $SourcePath
@@ -113,7 +126,7 @@ function Invoke-Transcode {
         throw "inconsistent transcode state: $SourcePath"
     }
 
-    & ffmpeg.exe -nostdin -y -i $SourcePath @EncoderArguments -movflags @MP4_FLAGS@ $TempPath
+    & ffmpeg.exe -nostdin -y @FFmpegArguments -movflags @MP4_FLAGS@ $TempPath
     if ($LASTEXITCODE -ne 0) {
         throw "FFmpeg exited with code ${LASTEXITCODE}: $SourcePath"
     }
@@ -129,7 +142,12 @@ def _powershell_quote(value: str) -> str:
     return "'" + value + "'"
 
 
-async def script(encoder: str = "svt-av1", shell: str = "posix") -> None:
+async def script(
+    encoder: str = "svt-av1",
+    shell: str = "posix",
+    decoder: str = "cpu",
+    device: str | None = None,
+) -> None:
     data = yaml.safe_load(sys.stdin)
     files: list[MediaDescriptor] = data["files"]
     files = [file_data for file_data in files if needs_processing(file_data)]
@@ -144,20 +162,33 @@ async def script(encoder: str = "svt-av1", shell: str = "posix") -> None:
                     f"PowerShell requires a Windows drive or UNC path for {path}"
                 )
 
+    jobs = []
+    for file_data, source in zip(files, sources, strict=True):
+        decode, encode, note = _video_encode_options(
+            file_data, encoder, decoder, device, powershell
+        )
+        options = [
+            *decode,
+            "-i",
+            str(source),
+            *_build_ffmpeg_options(file_data, encode),
+        ]
+        jobs.append((get_operation_paths(source), options, note))
+
     print("$ErrorActionPreference = 'Stop'" if powershell else "set -e")
-    if not files:
+    if not jobs:
         return
 
-    encode_options = ENCODER_OPTIONS[encoder]
     print()
     template = (
         POWERSHELL_TRANSCODE_FUNCTION if powershell else TRANSCODE_FUNCTION_TEMPLATE
     )
     quote = _powershell_quote if powershell else shlex.quote
     print(template.replace("@MP4_FLAGS@", quote(MP4_FLAGS)))
-    for file_data, source in zip(files, sources, strict=True):
-        paths = [str(path) for path in get_operation_paths(source)]
-        options = _build_ffmpeg_options(file_data, encode_options)
+    for operation_paths, options, note in jobs:
+        if note:
+            print(f"# {note}")
+        paths = [str(path) for path in operation_paths]
         if powershell:
             arguments = " ".join(map(quote, paths))
             ffmpeg_options = ", ".join(map(quote, options))
@@ -173,15 +204,124 @@ def _needs_video_encode(file_data: MediaDescriptor) -> bool:
     )
 
 
+def _video_encode_options(
+    file_data: MediaDescriptor,
+    encoder: str,
+    decoder: str,
+    device: str | None,
+    powershell: bool,
+) -> tuple[tuple[str, ...], tuple[str, ...], str | None]:
+    if not _needs_video_encode(file_data):
+        return (), ("-c:v", "copy"), None
+
+    if encoder == "amf":
+        video = file_data["source"]["video"]
+        depth = video.get("bit_depth")
+        chroma = video.get("chroma_subsampling")
+        if chroma == "4:2:0" and depth == 10:
+            return (
+                (),
+                (*ENCODER_OPTIONS["svt-av1"], "-pix_fmt", "yuv420p10le"),
+                "AMF QVBR requires 8-bit input. Using CPU decode and 10-bit SVT-AV1.",
+            )
+        if chroma != "4:2:0" or depth != 8:
+            return (
+                (),
+                LIBAOM_PRESERVE_FORMAT,
+                "AMF QVBR requires known 8-bit 4:2:0 input. Using CPU decode and libaom.",
+            )
+
+    decode, device_options = _hardware_options(encoder, decoder, device, powershell)
+    encode = ENCODER_OPTIONS[encoder] + device_options
+    if encoder == "amf" and decoder == "cpu":
+        # QVBR pre-analysis can hang with planar yuv420p input.
+        # https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/631
+        encode += ("-vf", "format=nv12")
+    return decode, encode, None
+
+
+def _hardware_options(
+    encoder: str, decoder: str, device: str | None, powershell: bool
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if device is not None and decoder != "vaapi":
+        if not device.isascii() or not device.isdecimal():
+            raise ValueError("--device must be a nonnegative GPU index")
+
+    if decoder == "amf":
+        if encoder != "amf":
+            raise ValueError("AMF decoding requires the AMF encoder")
+        if powershell:
+            init = (
+                "-init_hw_device",
+                f"d3d11va=faststart:{device or '0'}",
+                "-init_hw_device",
+                "amf=amf@faststart",
+            )
+        else:
+            if device is not None:
+                raise ValueError("--device for native AMF decoding requires Windows")
+            init = ("-init_hw_device", "amf=amf")
+        # The strict pixel format rejects software frames if decoding falls back.
+        return (
+            "-xerror",
+            *init,
+            "-hwaccel",
+            "amf",
+            "-hwaccel_device",
+            "amf",
+            "-hwaccel_output_format",
+            "amf",
+        ), ("-pix_fmt", "+amf")
+
+    if decoder == "cpu":
+        if device is None:
+            return (), ()
+        if encoder == "nvenc":
+            return (), ("-gpu", device)
+        if encoder == "amf" and powershell:
+            return (
+                "-init_hw_device",
+                f"d3d11va=faststart:{device}",
+                "-init_hw_device",
+                "amf=amf@faststart",
+                "-filter_hw_device",
+                "amf",
+            ), ()
+        raise ValueError("--device with CPU decoding requires NVENC or Windows AMF")
+
+    if decoder == "vaapi":
+        if encoder != "svt-av1":
+            raise ValueError("VAAPI decoding is supported with SVT-AV1")
+        options = ("-xerror", "-hwaccel", "vaapi")
+        if device is not None:
+            options += ("-hwaccel_device", device)
+        return options, ()
+
+    if decoder == "d3d11va" and encoder != "svt-av1":
+        raise ValueError("D3D11VA decoding requires SVT-AV1. For AMF, use amf or cpu.")
+    if decoder == "cuda" and encoder not in ("svt-av1", "nvenc"):
+        raise ValueError("CUDA decoding supports SVT-AV1 or NVENC")
+
+    options = (
+        "-xerror",
+        "-init_hw_device",
+        f"{decoder}=faststart:{device or '0'}",
+        "-hwaccel",
+        decoder,
+        "-hwaccel_device",
+        "faststart",
+    )
+    if encoder == "nvenc":
+        options += ("-hwaccel_output_format", "cuda")
+    return options, ()
+
+
 def _build_ffmpeg_options(
     file_data: MediaDescriptor, encode_options: tuple[str, ...]
 ) -> list[str]:
     source = file_data["source"]
     actions = file_data["actions"]
-    video_cmd = ["-map", "0:v:0"]
-    video_cmd.extend(
-        encode_options if _needs_video_encode(file_data) else ("-c:v", "copy")
-    )
+    video_cmd = ["-map", "0:v:0", *encode_options]
     audio_cmd = _get_audio_cmd(source["audio"], actions["keep_audio"])
     subtitle_cmd = [
         option

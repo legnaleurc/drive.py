@@ -123,6 +123,8 @@ def _transform(file_path: Path) -> MediaSource:
             "height": _positive_int(video.height) if video else None,
             "fps": _frame_rate(video) if video else None,
             "bitrate_bps": bitrate,
+            "bit_depth": _positive_int(video.bit_depth) if video else None,
+            "chroma_subsampling": video.chroma_subsampling if video else None,
         },
         "audio": audio,
         "subtitles": subtitles,

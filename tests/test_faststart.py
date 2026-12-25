@@ -32,6 +32,8 @@ def _file(path: str, *, compliant: bool = False) -> dict:
                 "height": 1080,
                 "fps": 29.97,
                 "bitrate_bps": None,
+                "bit_depth": 8,
+                "chroma_subsampling": "4:2:0",
             },
             "audio": [],
             "subtitles": [],
@@ -112,7 +114,8 @@ class TestScript(unittest.TestCase):
         self.assertIn("transcode() {\n", output)
         self.assertIn(
             "transcode /media/movie.mkv /media/movie.tmp.mp4 "
-            "/media/movie.old.mkv /media/movie.mp4 -map 0:v:0 -c:v libsvtav1 "
+            "/media/movie.old.mkv /media/movie.mp4 -i /media/movie.mkv "
+            "-map 0:v:0 -c:v libsvtav1 "
             "-crf 32 -preset 6\n",
             output,
         )
@@ -152,7 +155,7 @@ class TestScript(unittest.TestCase):
     def test_powershell_quotes_unc_paths_and_uses_selected_encoder(self):
         file = _file(r"\\STACK\download\tmp\movie's [1].mkv")
         result, output, error = _run_main(
-            ["script", "--shell", "powershell", "--encoder", "amf"],
+            ["script", "--shell", "powershell", "--encoder", "amf", "--decoder", "amf"],
             _manifest(file),
         )
         self.assertEqual((result, error), (0, ""))
@@ -162,10 +165,22 @@ class TestScript(unittest.TestCase):
             r"Invoke-Transcode '\\STACK\download\tmp\movie''s [1].mkv' "
             r"'\\STACK\download\tmp\movie''s [1].tmp.mp4' "
             r"'\\STACK\download\tmp\movie''s [1].old.mkv' "
-            r"'\\STACK\download\tmp\movie''s [1].mp4' "
-            "@('-map', '0:v:0', '-c:v', 'av1_amf'",
+            r"'\\STACK\download\tmp\movie''s [1].mp4' @(",
             output,
         )
+        self.assertIn(
+            r"'-i', '\\STACK\download\tmp\movie''s [1].mkv', "
+            "'-map', '0:v:0', '-c:v', 'av1_amf'",
+            output,
+        )
+        self.assertIn(
+            "'d3d11va=faststart:0', '-init_hw_device', 'amf=amf@faststart', "
+            "'-hwaccel', 'amf', '-hwaccel_device', 'amf', "
+            "'-hwaccel_output_format', 'amf'",
+            output,
+        )
+        self.assertIn("'-pix_fmt', '+amf'", output)
+        self.assertNotIn("'-vf'", output)
 
     def test_powershell_rejects_unmapped_posix_paths(self):
         result, output, error = _run_main(
@@ -205,6 +220,94 @@ class TestScript(unittest.TestCase):
                 self.assertEqual(result, 0)
                 self.assertNotIn("lavfi", output)
                 self.assertIn(f"-map 0:v:0 -c:v {encoder}", output)
+
+    def test_cuda_and_nvenc_use_the_same_device_and_skip_decoder_for_remux(self):
+        remux = _file("/media/remux.mkv")
+        remux["source"]["video"]["codec"] = "AV1"
+        result, output, error = _run_main(
+            ["script", "--encoder", "nvenc", "--decoder", "cuda", "--device", "2"],
+            _manifest(_file("/media/movie.mkv"), remux),
+        )
+        self.assertEqual((result, error), (0, ""))
+        self.assertIn(
+            "-init_hw_device cuda=faststart:2 -hwaccel cuda -hwaccel_device faststart "
+            "-hwaccel_output_format cuda -i /media/movie.mkv -map 0:v:0 -c:v av1_nvenc",
+            output,
+        )
+        self.assertIn("-i /media/remux.mkv -map 0:v:0 -c:v copy", output)
+        self.assertEqual(output.count("-hwaccel_device"), 1)
+
+    def test_amf_encoder_rejects_d3d11_decoder(self):
+        result, output, error = _run_main(
+            [
+                "script",
+                "--shell",
+                "powershell",
+                "--encoder",
+                "amf",
+                "--decoder",
+                "d3d11va",
+                "--device",
+                "1",
+            ],
+            _manifest(_file(r"C:\media\movie.mkv")),
+        )
+        self.assertEqual((result, output), (1, ""))
+        self.assertIn("For AMF, use amf or cpu", error)
+
+    def test_amf_selects_input_format_and_fallback_per_file(self):
+        files = [_file(f"/media/{name}.mkv") for name in ("eight", "ten", "422")]
+        files[1]["source"]["video"]["bit_depth"] = 10
+        files[2]["source"]["video"]["chroma_subsampling"] = "4:2:2"
+        result, output, error = _run_main(
+            ["script", "--encoder", "amf"], _manifest(*files)
+        )
+
+        self.assertEqual((result, error), (0, ""))
+        eight, ten, chroma422 = [
+            line for line in output.splitlines() if line.startswith("transcode ")
+        ]
+        self.assertIn("-c:v av1_amf", eight)
+        self.assertIn("-vf format=nv12", eight)
+        self.assertNotIn("-hwaccel", eight)
+        self.assertIn("-c:v libsvtav1 -crf 32 -preset 6 -pix_fmt yuv420p10le", ten)
+        self.assertIn("-c:v libaom-av1", chroma422)
+        self.assertTrue(chroma422.endswith("-pix_fmt +"))
+
+    def test_amf_software_fallback_ignores_requested_gpu_decoder_and_device(self):
+        file = _file(r"C:\media\movie.mkv")
+        file["source"]["video"]["bit_depth"] = 10
+        result, output, error = _run_main(
+            [
+                "script",
+                "--shell",
+                "powershell",
+                "--encoder",
+                "amf",
+                "--decoder",
+                "amf",
+                "--device",
+                "0",
+            ],
+            _manifest(file),
+        )
+        self.assertEqual((result, error), (0, ""))
+        self.assertIn("'libsvtav1'", output)
+        self.assertIn("'yuv420p10le'", output)
+        self.assertNotIn("-hwaccel", output)
+        self.assertNotIn("format=nv12", output)
+
+    def test_hardware_decode_for_software_encode_uses_system_memory(self):
+        result, output, error = _run_main(
+            ["script", "--decoder", "vaapi", "--device", "/dev/dri/renderD129"],
+            _manifest(_file("/media/movie.mkv")),
+        )
+        self.assertEqual((result, error), (0, ""))
+        self.assertIn(
+            "-hwaccel vaapi -hwaccel_device /dev/dri/renderD129 -i /media/movie.mkv",
+            output,
+        )
+        self.assertNotIn("-hwaccel_output_format", output)
 
     def test_selected_audio_uses_per_output_codec(self):
         file = _file("/media/movie.mp4", compliant=True)

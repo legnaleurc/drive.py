@@ -7,7 +7,7 @@ from typing import Literal
 from ._cleanup import cleanup
 from ._revert import revert
 from ._scanner import scan
-from ._scripter import ENCODER_OPTIONS, script
+from ._scripter import DECODERS, ENCODER_OPTIONS, script
 
 
 async def main(args: list[str]) -> int:
@@ -42,6 +42,16 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
         default="posix",
         help="Shell on the execution host (default: posix)",
     )
+    script_parser.add_argument(
+        "--decoder",
+        choices=DECODERS,
+        default="cpu",
+        help="Video decoder on the execution host (default: cpu)",
+    )
+    script_parser.add_argument(
+        "--device",
+        help="GPU index for D3D11, AMF or CUDA/NVENC, or VAAPI render device path",
+    )
 
     subparsers.add_parser("cleanup", help="Remove old files from stdin manifest")
     subparsers.add_parser("revert", help="Restore old files from stdin manifest")
@@ -53,7 +63,9 @@ def _parse_args(args: list[str]) -> Callable[[], Awaitable[None]]:
             path: str = kwargs.path
             return lambda: scan(Path(path))
         case "script":
-            return lambda: script(kwargs.encoder, kwargs.shell)
+            return lambda: script(
+                kwargs.encoder, kwargs.shell, kwargs.decoder, kwargs.device
+            )
         case "cleanup":
             return lambda: cleanup()
         case "revert":

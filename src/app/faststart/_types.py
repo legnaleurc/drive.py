@@ -18,6 +18,8 @@ class VideoStream(TypedDict):
     height: int | None
     fps: float | None
     bitrate_bps: int | None
+    bit_depth: int | None
+    chroma_subsampling: str | None
 
 
 class MediaSource(TypedDict):
