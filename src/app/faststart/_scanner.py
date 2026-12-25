@@ -53,7 +53,9 @@ def _walk(root_path: Path) -> Iterator[Path]:
 
 
 def _is_generated_file(file_path: Path) -> bool:
-    return file_path.stem.endswith(".old") or file_path.name.endswith(".tmp.mp4")
+    return file_path.stem.endswith(".old") or file_path.name.endswith(
+        (".tmp.mp4", ".tmp.webm")
+    )
 
 
 def _is_video(file_path: Path) -> bool:

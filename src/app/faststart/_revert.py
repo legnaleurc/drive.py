@@ -15,7 +15,7 @@ async def revert() -> None:
         if not needs_processing(file_data):
             continue
 
-        paths = get_operation_paths(Path(file_data["path"]))
+        paths = get_operation_paths(Path(file_data["path"]), file_data)
         if not paths.backup.exists(follow_symlinks=False):
             continue
         if not paths.backup.is_file() and not paths.backup.is_symlink():

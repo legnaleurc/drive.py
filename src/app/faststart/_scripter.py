@@ -4,7 +4,13 @@ from pathlib import Path, PureWindowsPath
 
 import yaml
 
-from ._operations import VIDEO_CODEC_SET, get_operation_paths, needs_processing
+from ._operations import (
+    VIDEO_CODEC_SET,
+    WEBM_AUDIO_CODEC_SET,
+    get_operation_paths,
+    needs_processing,
+    outputs_webm,
+)
 from ._types import AudioStream, MediaDescriptor
 
 
@@ -49,9 +55,9 @@ LIBAOM_PRESERVE_FORMAT = (
     "+",
 )
 DECODERS = ("cpu", "amf", "d3d11va", "cuda", "vaapi")
-MP4_FLAGS = "+faststart"
+MP4_OPTIONS = ("-movflags", "+faststart")
 
-TRANSCODE_FUNCTION_TEMPLATE = """\
+TRANSCODE_FUNCTION = """\
 transcode() {
     src=$1
     tmp=$2
@@ -86,7 +92,7 @@ transcode() {
         return 1
     fi
 
-    ffmpeg -nostdin -y "$@" -movflags @MP4_FLAGS@ "$tmp"
+    ffmpeg -nostdin -y "$@" "$tmp"
     mv -- "$src" "$old"
     mv -- "$tmp" "$final"
 }
@@ -126,7 +132,7 @@ function Invoke-Transcode {
         throw "inconsistent transcode state: $SourcePath"
     }
 
-    & ffmpeg.exe -nostdin -y @FFmpegArguments -movflags @MP4_FLAGS@ $TempPath
+    & ffmpeg.exe -nostdin -y @FFmpegArguments $TempPath
     if ($LASTEXITCODE -ne 0) {
         throw "FFmpeg exited with code ${LASTEXITCODE}: $SourcePath"
     }
@@ -173,18 +179,16 @@ async def script(
             str(source),
             *_build_ffmpeg_options(file_data, encode),
         ]
-        jobs.append((get_operation_paths(source), options, note))
+        jobs.append((get_operation_paths(source, file_data), options, note))
 
     print("$ErrorActionPreference = 'Stop'" if powershell else "set -e")
     if not jobs:
         return
 
     print()
-    template = (
-        POWERSHELL_TRANSCODE_FUNCTION if powershell else TRANSCODE_FUNCTION_TEMPLATE
-    )
+    function = POWERSHELL_TRANSCODE_FUNCTION if powershell else TRANSCODE_FUNCTION
     quote = _powershell_quote if powershell else shlex.quote
-    print(template.replace("@MP4_FLAGS@", quote(MP4_FLAGS)))
+    print(function)
     for operation_paths, options, note in jobs:
         if note:
             print(f"# {note}")
@@ -198,6 +202,8 @@ async def script(
 
 
 def _needs_video_encode(file_data: MediaDescriptor) -> bool:
+    if outputs_webm(file_data):
+        return False
     return (
         file_data["actions"]["compress_video"]
         or file_data["source"]["video"]["codec"] not in VIDEO_CODEC_SET
@@ -322,7 +328,8 @@ def _build_ffmpeg_options(
     source = file_data["source"]
     actions = file_data["actions"]
     video_cmd = ["-map", "0:v:0", *encode_options]
-    audio_cmd = _get_audio_cmd(source["audio"], actions["keep_audio"])
+    webm = outputs_webm(file_data)
+    audio_cmd = _get_audio_cmd(source["audio"], actions["keep_audio"], webm)
     subtitle_cmd = [
         option
         for stream in source["subtitles"]
@@ -331,14 +338,20 @@ def _build_ffmpeg_options(
     ]
     title_cmd = _get_title_cmd(actions["drop_title"])
 
-    return video_cmd + audio_cmd + subtitle_cmd + title_cmd
+    container_cmd = [] if webm else [*MP4_OPTIONS]
+
+    return video_cmd + audio_cmd + subtitle_cmd + title_cmd + container_cmd
 
 
-def _get_audio_cmd(audios: list[AudioStream], keep_audio: list[int]) -> list[str]:
+def _get_audio_cmd(
+    audios: list[AudioStream], keep_audio: list[int], webm: bool
+) -> list[str]:
+    copy_codecs = WEBM_AUDIO_CODEC_SET if webm else {"AAC"}
+    encoder = "libopus" if webm else "aac"
     rv: list[str] = []
     selected = [stream for stream in audios if stream["index"] in keep_audio]
     for output_index, audio in enumerate(selected):
-        codec = "copy" if audio["codec"] == "AAC" else "aac"
+        codec = "copy" if audio["codec"] in copy_codecs else encoder
         rv += ["-map", f"0:a:{audio['index']}", f"-c:a:{output_index}", codec]
     return rv
 

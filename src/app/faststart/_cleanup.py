@@ -15,7 +15,7 @@ async def cleanup() -> None:
         if not needs_processing(file_data):
             continue
 
-        paths = get_operation_paths(Path(file_data["path"]))
+        paths = get_operation_paths(Path(file_data["path"]), file_data)
         if not paths.backup.exists():
             continue
         if not paths.final.is_file():

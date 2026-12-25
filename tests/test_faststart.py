@@ -27,7 +27,7 @@ def _file(path: str, *, compliant: bool = False) -> dict:
             "duration_seconds": None,
             "size_bytes": 0,
             "video": {
-                "codec": "AVC" if compliant else "VP9",
+                "codec": "AVC" if compliant else "MPEG-4 Visual",
                 "width": 1920,
                 "height": 1080,
                 "fps": 29.97,
@@ -116,7 +116,7 @@ class TestScript(unittest.TestCase):
             "transcode /media/movie.mkv /media/movie.tmp.mp4 "
             "/media/movie.old.mkv /media/movie.mp4 -i /media/movie.mkv "
             "-map 0:v:0 -c:v libsvtav1 "
-            "-crf 32 -preset 6\n",
+            "-crf 32 -preset 6 -movflags +faststart\n",
             output,
         )
         self.assertEqual(output.count("ffmpeg -nostdin"), 1)
@@ -139,6 +139,8 @@ class TestScript(unittest.TestCase):
         for container, video, audio in [
             ("WebM", "VP9", "Opus"),
             ("WebM", "VP9", "Vorbis"),
+            ("WebM", "VP8", "Vorbis"),
+            ("WebM", "AV1", "Opus"),
             ("MPEG-4", "HEVC", "AAC"),
             ("MPEG-4", "AV1", "AAC"),
         ]:
@@ -151,6 +153,72 @@ class TestScript(unittest.TestCase):
                 self.assertEqual(_run_script(_manifest(file)), "set -e\n")
                 file["actions"]["drop_title"] = True
                 self.assertIn("-metadata title=", _run_script(_manifest(file)))
+
+    def test_webm_video_is_copied_to_webm_with_compatible_audio(self):
+        for container, suffix in [("Matroska", "mkv"), ("WebM", "webm")]:
+            for codec in ("VP8", "VP9"):
+                with self.subTest(container=container, codec=codec):
+                    file = _file(f"/media/movie.{suffix}")
+                    file["source"]["container"] = container
+                    file["source"]["video"]["codec"] = codec
+                    file["source"]["audio"] = [
+                        {"index": i, "codec": audio, "tags": None}
+                        for i, audio in enumerate(("AAC", "Opus", "Vorbis"))
+                    ]
+                    file["actions"]["keep_audio"] = [0, 1, 2]
+                    result, output, error = _run_main(
+                        ["script", "--encoder", "nvenc", "--decoder", "cuda"],
+                        _manifest(file),
+                    )
+                    self.assertEqual((result, error), (0, ""))
+                    self.assertIn(
+                        f"transcode /media/movie.{suffix} /media/movie.tmp.webm "
+                        f"/media/movie.old.{suffix} /media/movie.webm "
+                        f"-i /media/movie.{suffix} -map 0:v:0 -c:v copy "
+                        "-map 0:a:0 -c:a:0 libopus -map 0:a:1 -c:a:1 copy "
+                        "-map 0:a:2 -c:a:2 copy\n",
+                        output,
+                    )
+                    self.assertNotIn("-movflags", output)
+
+    def test_av1_container_follows_kept_audio(self):
+        for container, codecs, keep, suffix, audio in [
+            ("Matroska", ["Opus"], [0], "webm", ["copy"]),
+            ("Matroska", ["Opus", "Vorbis"], [0, 1], "webm", ["copy", "copy"]),
+            ("Matroska", ["AAC", "Opus"], [1], "webm", ["copy"]),
+            ("Matroska", ["AAC", "Opus"], [0, 1], "mp4", ["copy", "aac"]),
+            ("Matroska", ["AAC"], [0], "mp4", ["copy"]),
+            ("Matroska", [], [], "mp4", []),
+            ("WebM", ["AAC"], [0], "mp4", ["copy"]),
+            ("WebM", [], [], "mp4", []),
+            ("MPEG-4", ["Opus"], [0], "mp4", ["aac"]),
+        ]:
+            with self.subTest(container=container, codecs=codecs, keep=keep):
+                file = _file("/media/movie.mkv")
+                file["source"]["container"] = container
+                file["source"]["video"]["codec"] = "AV1"
+                file["source"]["audio"] = [
+                    {"index": i, "codec": codec, "tags": None}
+                    for i, codec in enumerate(codecs)
+                ]
+                file["actions"]["keep_audio"] = keep
+                output = _run_script(_manifest(file))
+                self.assertIn(f" /media/movie.{suffix} -i ", output)
+                self.assertIn("-c:v copy", output)
+                for index, codec in enumerate(audio):
+                    self.assertIn(f"-c:a:{index} {codec}", output)
+                self.assertEqual("-movflags" in output, suffix == "mp4")
+
+    def test_webm_video_is_encoded_to_mp4_for_mp4_source_or_compression(self):
+        for container, compress in [("MPEG-4", False), ("Matroska", True)]:
+            with self.subTest(container=container):
+                file = _file("/media/movie.mkv")
+                file["source"]["container"] = container
+                file["source"]["video"]["codec"] = "VP9"
+                file["actions"]["compress_video"] = compress
+                output = _run_script(_manifest(file))
+                self.assertIn(" /media/movie.mp4 -i ", output)
+                self.assertIn("-c:v libsvtav1", output)
 
     def test_powershell_quotes_unc_paths_and_uses_selected_encoder(self):
         file = _file(r"\\STACK\download\tmp\movie's [1].mkv")
@@ -272,7 +340,7 @@ class TestScript(unittest.TestCase):
         self.assertNotIn("-hwaccel", eight)
         self.assertIn("-c:v libsvtav1 -crf 32 -preset 6 -pix_fmt yuv420p10le", ten)
         self.assertIn("-c:v libaom-av1", chroma422)
-        self.assertTrue(chroma422.endswith("-pix_fmt +"))
+        self.assertTrue(chroma422.endswith("-pix_fmt + -movflags +faststart"))
 
     def test_amf_software_fallback_ignores_requested_gpu_decoder_and_device(self):
         file = _file(r"C:\media\movie.mkv")
@@ -493,10 +561,10 @@ class TestScan(unittest.TestCase):
             root = Path(directory)
             video = root / "movie.mkv"
             backup = root / "movie.old.mkv"
-            temporary = root / "movie.tmp.mp4"
             video.touch()
             backup.touch()
-            temporary.touch()
+            (root / "movie.tmp.mp4").touch()
+            (root / "movie.tmp.webm").touch()
 
             with patch(
                 "app.faststart._scanner._is_video", return_value=True
@@ -524,6 +592,28 @@ class TestCleanup(unittest.TestCase):
             self.assertFalse(backup.exists())
             self.assertEqual(stdout, f"removed {backup}\n")
             self.assertEqual(stderr, "")
+
+    def test_cleanup_and_revert_use_webm_output(self):
+        for command in ("cleanup", "revert"):
+            with (
+                self.subTest(command=command),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                source = Path(directory) / "movie.mkv"
+                backup = Path(directory) / "movie.old.mkv"
+                final = Path(directory) / "movie.webm"
+                backup.touch()
+                final.touch()
+                file = _file(str(source))
+                file["source"]["video"]["codec"] = "VP9"
+
+                result, _, stderr = _run_main([command], _manifest(file))
+
+                self.assertEqual((result, stderr), (0, ""))
+                self.assertEqual(
+                    list(Path(directory).iterdir()),
+                    [final if command == "cleanup" else source],
+                )
 
     def test_cleanup_includes_compression_only_action(self):
         with tempfile.TemporaryDirectory() as directory:

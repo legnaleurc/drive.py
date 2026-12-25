@@ -5,6 +5,8 @@ from ._types import MediaAnalysis, MediaDescriptor, MediaSource
 
 
 VIDEO_CODEC_SET = {"AVC", "HEVC", "AV1"}
+WEBM_VIDEO_CODEC_SET = {"VP8", "VP9"}
+WEBM_AUDIO_CODEC_SET = {"Opus", "Vorbis"}
 
 
 class OperationPaths[PathType: PurePath](NamedTuple):
@@ -55,11 +57,34 @@ def analyze(source: MediaSource) -> MediaAnalysis:
     return analysis
 
 
+def _prefers_webm(video_codec: str, audio_codecs: set[str]) -> bool:
+    if video_codec == "AV1":
+        # AV1 fits both containers, so use WebM only when it avoids an audio encode.
+        return bool(audio_codecs) and audio_codecs <= WEBM_AUDIO_CODEC_SET
+    return video_codec in WEBM_VIDEO_CODEC_SET
+
+
 def is_compatible_webm(source: MediaSource) -> bool:
+    audio_codecs = {stream["codec"] for stream in source["audio"]}
     return (
         source["container"] == "WebM"
-        and source["video"]["codec"] == "VP9"
-        and all(stream["codec"] in {"Opus", "Vorbis"} for stream in source["audio"])
+        and _prefers_webm(source["video"]["codec"], audio_codecs)
+        and audio_codecs <= WEBM_AUDIO_CODEC_SET
+    )
+
+
+def outputs_webm(file_data: MediaDescriptor) -> bool:
+    source = file_data["source"]
+    actions = file_data["actions"]
+    kept_audio_codecs = {
+        stream["codec"]
+        for stream in source["audio"]
+        if stream["index"] in actions["keep_audio"]
+    }
+    return (
+        source["container"] != "MPEG-4"
+        and _prefers_webm(source["video"]["codec"], kept_audio_codecs)
+        and not actions["compress_video"]
     )
 
 
@@ -83,11 +108,12 @@ def needs_processing(file_data: MediaDescriptor) -> bool:
 
 
 def get_operation_paths[PathType: PurePath](
-    source: PathType,
+    source: PathType, file_data: MediaDescriptor
 ) -> OperationPaths[PathType]:
+    suffix = ".webm" if outputs_webm(file_data) else ".mp4"
     return OperationPaths(
         source=source,
-        temporary=source.with_name(f"{source.stem}.tmp.mp4"),
+        temporary=source.with_name(f"{source.stem}.tmp{suffix}"),
         backup=source.with_name(f"{source.stem}.old{source.suffix}"),
-        final=source.with_suffix(".mp4"),
+        final=source.with_suffix(suffix),
     )
